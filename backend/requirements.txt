@@ -36,7 +36,7 @@ accelerate==0.30.0
 safetensors==0.4.3
 
 # ── OCR ────────────────────────────────────────────────────
-paddlepaddle==2.6.1; sys_platform != "darwin" or platform_machine != "arm64"
+paddlepaddle==2.6.2; sys_platform != "darwin" or platform_machine != "arm64"
 paddleocr==2.7.3
 python-doctr[torch]==0.8.1
 
