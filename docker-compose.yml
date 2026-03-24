@@ -1,0 +1,32 @@
+# Optional: local dev services only (Redis + lightweight services)
+# Primary services (Supabase, Qdrant) use cloud-managed instances.
+# Only use this if you want a local Redis for development without Upstash.
+version: "3.9"
+services:
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  backend:
+    build: ./backend
+    ports: ["8000:8000"]
+    env_file: .env
+    depends_on: [redis]
+    volumes:
+      - ./backend:/app
+      - ./ml/models:/app/ml/models
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  frontend:
+    build: ./frontend
+    ports: ["3000:3000"]
+    env_file: .env
+    environment:
+      NEXT_PUBLIC_API_URL: http://backend:8000
+    depends_on: [backend]
