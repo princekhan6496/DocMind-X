@@ -17,55 +17,54 @@ settings = get_settings()
 log = structlog.get_logger()
 
 
-async def run_full_pipeline(doc_id: uuid.UUID, db: AsyncSession, file_bytes: bytes) -> None:
+async def run_full_pipeline(
+    doc_id: uuid.UUID,
+    db: AsyncSession,
+    file_bytes: bytes,
+    file_ext: str = "pdf",
+) -> None:
     """
     Full async processing pipeline.
     Each stage updates the document status so the frontend can poll progress.
     """
     try:
-        # Stage 1: Preprocessing
         await document_service.update_status(db, doc_id, "preprocessing")
         await db.commit()
-        preprocessed_pages = await _run_preprocessing(file_bytes)
+        preprocessed_pages = await _run_preprocessing(file_bytes, file_ext)
 
-        # Stage 2: OCR
         await document_service.update_status(db, doc_id, "ocr")
         await db.commit()
         ocr_result = await _run_ocr(doc_id, preprocessed_pages, db)
 
-        # Stage 3: Classification
         await document_service.update_status(db, doc_id, "classifying")
         await db.commit()
         classification = await _run_classification(doc_id, ocr_result, preprocessed_pages)
         await document_service.save_classification(db, doc_id, classification)
         await db.commit()
 
-        # Stage 4: Key-Value Extraction
         await document_service.update_status(db, doc_id, "extracting")
         await db.commit()
         fields = await _run_extraction(doc_id, ocr_result, preprocessed_pages, classification)
         await document_service.save_fields(db, doc_id, fields)
         await db.commit()
 
-        # Stage 5: Table Detection + Structure
         await document_service.update_status(db, doc_id, "tables")
         await db.commit()
         tables = await _run_table_pipeline(doc_id, preprocessed_pages, ocr_result)
         await document_service.save_tables(db, doc_id, tables)
         await db.commit()
 
-        # Stage 6: Chunking + Embedding
         await document_service.update_status(db, doc_id, "embedding")
         await db.commit()
         await _run_embedding(doc_id, ocr_result, fields, tables, db)
         await db.commit()
 
-        # Stage 7: Anomaly Detection
+        await document_service.update_status(db, doc_id, "anomaly")
+        await db.commit()
         anomalies = await _run_anomaly_detection(doc_id, fields, tables, db)
         await document_service.save_anomalies(db, doc_id, anomalies)
         await db.commit()
 
-        # Done
         await document_service.update_status(db, doc_id, "done")
         await db.commit()
         log.info("pipeline_complete", doc_id=str(doc_id))
@@ -77,23 +76,25 @@ async def run_full_pipeline(doc_id: uuid.UUID, db: AsyncSession, file_bytes: byt
         raise
 
 
-async def _run_preprocessing(file_bytes: bytes) -> list:
+async def _run_preprocessing(file_bytes: bytes, file_ext: str = "pdf") -> list:
     from app.ml.preprocessing_service import preprocessing_service
-    return await preprocessing_service.process(file_bytes)
+    return await preprocessing_service.process(file_bytes, file_ext)
 
 
 async def _run_ocr(doc_id: uuid.UUID, pages: list, db: AsyncSession):
     from app.ml.ocr_service import ocr_service
     result = await ocr_service.run(pages)
-    # Persist OCR engine info
+
     from sqlalchemy import select
     from app.models.document import Document
+
     r = await db.execute(select(Document).where(Document.id == doc_id))
     doc = r.scalar_one_or_none()
     if doc:
         doc.ocr_engine = result.engine
         doc.page_count = len(result.pages)
         doc.ocr_text_preview = result.pages[0].full_text[:500] if result.pages else ""
+
     return result
 
 

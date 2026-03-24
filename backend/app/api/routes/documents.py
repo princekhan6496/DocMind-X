@@ -3,9 +3,7 @@ Documents API — upload, list, detail, process, corrections, cross-doc links.
 """
 from __future__ import annotations
 
-import asyncio
 import uuid
-from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
@@ -14,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_active_user
 from app.schemas.document import (
-    CorrectionRequest, DocumentDetail, DocumentListItem, DocumentUploadResponse
+    CorrectionRequest, DocumentUploadResponse
 )
 from app.services.document_service import document_service
 from app.services.pipeline import run_full_pipeline
@@ -45,7 +43,6 @@ async def upload_document(
     )
     await db.commit()
 
-    # Launch pipeline in background
     background_tasks.add_task(_run_pipeline_bg, str(doc.id), file_bytes, doc.file_type)
 
     log.info("upload_complete", doc_id=str(doc.id), filename=file.filename)
@@ -68,23 +65,40 @@ async def upload_batch(
 ):
     """Upload multiple documents as a batch."""
     import secrets
+
     batch_id = secrets.token_urlsafe(8)
     results = []
+    docs_to_process: list[tuple[str, bytes, str]] = []
+
     for file in files:
         file_bytes = await file.read()
         content_type = file.content_type or "application/octet-stream"
+
         try:
             doc = await document_service.create_document(
-                db=db, file_bytes=file_bytes,
+                db=db,
+                file_bytes=file_bytes,
                 original_filename=file.filename or "upload",
                 content_type=content_type,
-                user_id=user["sub"], batch_id=batch_id,
+                user_id=user["sub"],
+                batch_id=batch_id,
             )
-            background_tasks.add_task(_run_pipeline_bg, str(doc.id), file_bytes, doc.file_type)
-            results.append({"filename": file.filename, "document_id": str(doc.id), "status": "queued"})
+            docs_to_process.append((str(doc.id), file_bytes, doc.file_type))
+            results.append(
+                {
+                    "filename": file.filename,
+                    "document_id": str(doc.id),
+                    "status": "queued",
+                }
+            )
         except ValueError as e:
             results.append({"filename": file.filename, "error": str(e)})
+
     await db.commit()
+
+    for doc_id_str, file_bytes, file_ext in docs_to_process:
+        background_tasks.add_task(_run_pipeline_bg, doc_id_str, file_bytes, file_ext)
+
     return {"batch_id": batch_id, "documents": results}
 
 
@@ -100,9 +114,13 @@ async def list_documents(
 ):
     """List documents with pagination and filtering."""
     docs, total = await document_service.list_documents(
-        db=db, user_id=user["sub"],
-        page=page, per_page=per_page,
-        status=status, doc_type=doc_type, batch_id=batch_id,
+        db=db,
+        user_id=user["sub"],
+        page=page,
+        per_page=per_page,
+        status=status,
+        doc_type=doc_type,
+        batch_id=batch_id,
     )
     return {
         "items": [_to_list_item(d) for d in docs],
@@ -157,6 +175,7 @@ async def reprocess_document(
         raise HTTPException(status_code=404, detail="Document not found")
 
     from app.services.storage import storage_service
+
     file_bytes = await storage_service.download_file(doc.storage_path)
     background_tasks.add_task(_run_pipeline_bg, str(doc_id), file_bytes, doc.file_type)
     await document_service.update_status(db, doc_id, "pending")
@@ -188,6 +207,7 @@ async def get_document_links(
 ):
     """Find cross-document links for this document."""
     from app.ml.cross_doc_service import cross_doc_service
+
     doc = await document_service.get_document(db, doc_id, user["sub"])
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -205,6 +225,7 @@ async def delete_document(
     """Soft-delete (archive) a document."""
     from sqlalchemy import select
     from app.models.document import Document
+
     r = await db.execute(select(Document).where(Document.id == doc_id, Document.user_id == user["sub"]))
     doc = r.scalar_one_or_none()
     if not doc:
@@ -216,12 +237,11 @@ async def delete_document(
 async def _run_pipeline_bg(doc_id_str: str, file_bytes: bytes, file_ext: str):
     """Run pipeline in an isolated session (background task)."""
     from app.core.database import AsyncSessionLocal
-    from app.ml.preprocessing_service import preprocessing_service
+
     async with AsyncSessionLocal() as db:
         try:
             doc_id = uuid.UUID(doc_id_str)
-            pages = await preprocessing_service.process(file_bytes, file_ext)
-            await run_full_pipeline(doc_id, db, pages)
+            await run_full_pipeline(doc_id, db, file_bytes, file_ext=file_ext)
         except Exception as e:
             log.error("bg_pipeline_error", doc_id=doc_id_str, error=str(e))
 
@@ -269,27 +289,43 @@ def _to_detail(doc) -> dict:
 
 def _field_to_dict(f) -> dict:
     return {
-        "id": str(f.id), "field_name": f.field_name, "raw_value": f.raw_value,
-        "normalized_value": f.normalized_value, "confidence": f.confidence,
-        "source_page": f.source_page, "source_bbox": f.source_bbox,
-        "extraction_method": f.extraction_method, "is_corrected": f.is_corrected,
+        "id": str(f.id),
+        "field_name": f.field_name,
+        "raw_value": f.raw_value,
+        "normalized_value": f.normalized_value,
+        "confidence": f.confidence,
+        "source_page": f.source_page,
+        "source_bbox": f.source_bbox,
+        "extraction_method": f.extraction_method,
+        "is_corrected": f.is_corrected,
         "corrected_value": f.corrected_value,
     }
 
 
 def _table_to_dict(t) -> dict:
     return {
-        "id": str(t.id), "table_index": t.table_index, "page_number": t.page_number,
-        "bbox": t.bbox, "headers": t.headers, "rows": t.rows,
-        "num_rows": t.num_rows, "num_cols": t.num_cols,
-        "confidence": t.confidence, "table_type": t.table_type,
+        "id": str(t.id),
+        "table_index": t.table_index,
+        "page_number": t.page_number,
+        "bbox": t.bbox,
+        "headers": t.headers,
+        "rows": t.rows,
+        "num_rows": t.num_rows,
+        "num_cols": t.num_cols,
+        "confidence": t.confidence,
+        "table_type": t.table_type,
     }
 
 
 def _anomaly_to_dict(a) -> dict:
     return {
-        "id": str(a.id), "anomaly_type": a.anomaly_type, "severity": a.severity,
-        "risk_score": a.risk_score, "confidence": a.confidence,
-        "description": a.description, "evidence": a.evidence,
-        "detection_method": a.detection_method, "is_reviewed": a.is_reviewed,
+        "id": str(a.id),
+        "anomaly_type": a.anomaly_type,
+        "severity": a.severity,
+        "risk_score": a.risk_score,
+        "confidence": a.confidence,
+        "description": a.description,
+        "evidence": a.evidence,
+        "detection_method": a.detection_method,
+        "is_reviewed": a.is_reviewed,
     }
