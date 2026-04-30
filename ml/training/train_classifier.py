@@ -121,7 +121,6 @@ def main():
     data_dir = Path(args.data_dir)
 
     if args.model in ("tfidf", "all"):
-        # Load synthetic demo data if real data not available
         train_texts = ["Invoice from ABC Corp total 1500", "Receipt payment received", "Purchase order PO-123"]
         train_labels = ["invoice", "receipt", "purchase_order"]
         train_tfidf(train_texts, train_labels, output_dir)
