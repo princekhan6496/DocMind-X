@@ -22,7 +22,7 @@ from app.core.config import settings
 @dataclass
 class OCRToken:
     text: str
-    bbox: List[float]     # [x0, y0, x1, y1] normalized 0-1
+    bbox: List[float]  
     confidence: float
     line_id: int = -1
     block_id: int = -1
