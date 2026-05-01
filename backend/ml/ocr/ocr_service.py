@@ -19,8 +19,6 @@ from PIL import Image
 from app.core.config import settings
 
 
-# ── Data Structures ────────────────────────────────────────────────────────────
-
 @dataclass
 class OCRToken:
     text: str
