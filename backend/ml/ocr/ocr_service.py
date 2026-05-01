@@ -131,7 +131,6 @@ class PaddleOCRBackend(OCRBackend):
 
         if result and result[0]:
             for line_id, line in enumerate(result[0]):
-                # PaddleOCR returns: [[poly_pts], (text, conf)]
                 poly, (text, conf) = line
                 # Convert polygon to axis-aligned bbox
                 xs = [p[0] for p in poly]
