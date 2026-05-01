@@ -75,7 +75,6 @@ class OCRResult:
         return [t for p in self.pages for t in p.tokens]
 
 
-# ── Abstract Base ─────────────────────────────────────────────────────────────
 
 class OCRBackend(ABC):
     name: str = "base"
