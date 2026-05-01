@@ -104,7 +104,6 @@ class OCRBackend(ABC):
         ]
 
 
-# ── PaddleOCR Backend ─────────────────────────────────────────────────────────
 
 class PaddleOCRBackend(OCRBackend):
     name = "paddleocr"
